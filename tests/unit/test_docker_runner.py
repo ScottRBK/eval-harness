@@ -538,6 +538,40 @@ class TestDockerRun:
         assert "security_opt" not in options
         assert "AGENTSHELL_ISOLATION_POLICY" not in options["environment"]
 
+    def test_memory_limit_caps_container_and_blocks_swap(
+        self, claude_token, make_docker_client, monkeypatch
+    ):
+        # Arrange
+        monkeypatch.setattr("src.docker_runner.settings.CONTAINER_MEMORY_LIMIT", "16g")
+        client = make_docker_client([("ok", 0), ("ok", 0), ("EVAL_SCORE=1.0", 0)])
+        runner = DockerRunner(AgentType.CLAUDE_CODE, "model")
+
+        # Act
+        with mock.patch("src.docker_runner.docker.from_env", return_value=client):
+            runner.docker_run("a", "b", "c", "img")
+
+        # Assert
+        options = client.containers.run.call_args.kwargs
+        assert options["mem_limit"] == "16g"
+        assert options["memswap_limit"] == "16g"
+
+    def test_empty_memory_limit_leaves_container_uncapped(
+        self, claude_token, make_docker_client, monkeypatch
+    ):
+        # Arrange
+        monkeypatch.setattr("src.docker_runner.settings.CONTAINER_MEMORY_LIMIT", "")
+        client = make_docker_client([("ok", 0), ("ok", 0), ("EVAL_SCORE=1.0", 0)])
+        runner = DockerRunner(AgentType.CLAUDE_CODE, "model")
+
+        # Act
+        with mock.patch("src.docker_runner.docker.from_env", return_value=client):
+            runner.docker_run("a", "b", "c", "img")
+
+        # Assert
+        options = client.containers.run.call_args.kwargs
+        assert "mem_limit" not in options
+        assert "memswap_limit" not in options
+
     def test_passes_phase_timeout_to_docker_exec_command(
         self, claude_token, make_docker_client, monkeypatch
     ):
@@ -913,6 +947,64 @@ class TestDockerRun:
         # Act / Assert
         with mock.patch("src.docker_runner.docker.from_env", return_value=client):
             with pytest.raises(RuntimeError):
+                runner.docker_run("a", "b", "c", "img")
+
+    def test_act_without_exit_code_is_a_failure_even_after_an_oom_kill(
+        self, claude_token, make_docker_client, monkeypatch
+    ):
+        # Arrange — act's output stream dropped (no exit code yet) after a child OOM kill
+        monkeypatch.setattr("src.docker_runner.settings.CONTAINER_MEMORY_LIMIT", "16g")
+        client = make_docker_client([("ok", 0), ("acting", None), ("EVAL_SCORE=1.0", 0)])
+        client._container.exec_run.side_effect = [(0, b"oom_kill 0\n"), (0, b"oom_kill 1\n")]
+        runner = DockerRunner(AgentType.CLAUDE_CODE, "model")
+
+        # Act / Assert
+        with mock.patch("src.docker_runner.docker.from_env", return_value=client):
+            with pytest.raises(RuntimeError, match="act failed"):
+                runner.docker_run("a", "b", "c", "img")
+
+    def test_act_oom_kill_is_detected_from_the_kernel_counter(
+        self, claude_token, make_docker_client, monkeypatch
+    ):
+        # Arrange — the agent was OOM-killed under the cap, so act failed with exit 1
+        monkeypatch.setattr("src.docker_runner.settings.CONTAINER_MEMORY_LIMIT", "16g")
+        client = make_docker_client([("ok", 0), ("agent died", 1), ("EVAL_SCORE=1.0", 0)])
+        client._container.exec_run.side_effect = [(0, b"oom_kill 2\n"), (0, b"oom_kill 3\n")]
+        runner = DockerRunner(AgentType.CLAUDE_CODE, "model")
+
+        # Act
+        with mock.patch("src.docker_runner.docker.from_env", return_value=client):
+            result = runner.docker_run("a", "b", "c", "img")
+
+        # Assert
+        assert result.score == 0.0
+
+    def test_act_failure_is_a_failure_when_the_oom_counter_is_unreadable(
+        self, claude_token, make_docker_client, monkeypatch
+    ):
+        # Arrange — no cgroup v2 memory.events (for example cgroup v1): no OOM evidence
+        monkeypatch.setattr("src.docker_runner.settings.CONTAINER_MEMORY_LIMIT", "16g")
+        client = make_docker_client([("ok", 0), ("agent died", 1), ("EVAL_SCORE=1.0", 0)])
+        client._container.exec_run.return_value = (1, b"cat: No such file or directory\n")
+        runner = DockerRunner(AgentType.CLAUDE_CODE, "model")
+
+        # Act / Assert
+        with mock.patch("src.docker_runner.docker.from_env", return_value=client):
+            with pytest.raises(RuntimeError, match="act failed"):
+                runner.docker_run("a", "b", "c", "img")
+
+    def test_act_oom_kill_is_not_blamed_on_the_agent_when_the_cap_is_off(
+        self, claude_token, make_docker_client, monkeypatch
+    ):
+        # Arrange — no cap, so an OOM kill comes from host-wide memory pressure
+        monkeypatch.setattr("src.docker_runner.settings.CONTAINER_MEMORY_LIMIT", "")
+        client = make_docker_client([("ok", 0), ("agent died", 1), ("EVAL_SCORE=1.0", 0)])
+        client._container.exec_run.side_effect = [(0, b"oom_kill 0\n"), (0, b"oom_kill 1\n")]
+        runner = DockerRunner(AgentType.CLAUDE_CODE, "model")
+
+        # Act / Assert
+        with mock.patch("src.docker_runner.docker.from_env", return_value=client):
+            with pytest.raises(RuntimeError, match="act failed"):
                 runner.docker_run("a", "b", "c", "img")
 
     def test_captures_failed_attempt_before_container_cleanup(
@@ -1340,6 +1432,23 @@ class TestHealthCheck:
         options = client.containers.run.call_args.kwargs
         assert options["security_opt"] == ["seccomp=unconfined"]
         assert options["environment"]["AGENTSHELL_ISOLATION_POLICY"] == "linux-pid-namespace"
+
+    def test_memory_limit_uses_same_container_options_as_eval(
+        self, claude_token, health_timeout, monkeypatch
+    ):
+        # Arrange
+        monkeypatch.setattr("src.docker_runner.settings.CONTAINER_MEMORY_LIMIT", "16g")
+        client = _fake_exec_run_client((0, b"HEALTHY=True\n"))
+        runner = DockerRunner(AgentType.CLAUDE_CODE, "model")
+
+        # Act
+        with mock.patch("src.docker_runner.docker.from_env", return_value=client):
+            runner.health_check("img")
+
+        # Assert
+        options = client.containers.run.call_args.kwargs
+        assert options["mem_limit"] == "16g"
+        assert options["memswap_limit"] == "16g"
 
     def test_health_startup_failure_cleans_staged_credentials(self, opencode_creds):
         # Arrange

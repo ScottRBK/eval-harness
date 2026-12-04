@@ -29,13 +29,14 @@ prefixed with `EVAL_HARNESS_`
 |`URLLIB3_LOG_LEVEL`|string|Level for the `urllib3` logger, which is noisy at `INFO`|`WARNING`|
 |`CAPTURE_FAILURE_DIAGNOSTICS`|bool|Opt-in capture of failed-attempt metadata, AgentShell raw-event traces, and safe container state; disabled by default|`true`|
 |`AGENT_PID_NAMESPACE_ISOLATION`|bool|Opt-in AgentShell PID-namespace isolation for agent processes; disabled by default|`true`|
+|`CONTAINER_MEMORY_LIMIT`|string|RAM cap for each health-check and eval container, with swap blocked. A runaway process is killed inside its container instead of exhausting the host. The cap is per container: keep the cap × `MAX_AGENT_CONCURRENCY` below host RAM, with room for the host. Empty string removes the cap|`16g`|
 |`EVALS_DIRS`|string|os.pathsep-separated list of directories searched, in order, for evals; each eval is `<dir>/<eval_dir>/eval.py`. Directories may live outside the repo and the first match wins (`:` on Linux/macOS, `;` on Windows)|`example_evals`|
 |`EVAL_CONFIG_DIR`|string|Directory of JSON evaluation configuration files listed by the interactive TUI|`eval_configs`|
 |`MAX_AGENT_CONCURRENCY`|int|Maximum number of processing chains run in parallel. An ungrouped agent is its own chain; each processing group is a single chain|`4`|
 |`HEALTH_CHECK_TIMEOUT_SECONDS`|int|Timeout for the model health check, in seconds|`180`|
 |`CAPABILITY_SETUP_TIMEOUT_SECONDS`|int|Capability install/configure timeout (seconds)|`600`|
 |`ARRANGE_TIMEOUT_SECONDS`|int|Timeout for the arrange phase of each eval, in seconds|`3600`|
-|`ACT_TIMEOUT_SECONDS`|int|Timeout for the act phase of each eval, in seconds|`3600`|
+|`ACT_TIMEOUT_SECONDS`|int|Timeout for the act phase of each eval, in seconds. If act fails after it reaches this limit, or after `CONTAINER_MEMORY_LIMIT` made the kernel kill a process during act, that is the agent's result: the run scores `0`, the score phase is skipped and the run is not retried|`3600`|
 |`SCORE_TIMEOUT_SECONDS`|int|Timeout for the score phase of each eval, in seconds|`600`|
 
 ### Agent PID namespace isolation
@@ -112,7 +113,7 @@ the file.
 |`capability_profile`|string|Profile name; defaults to the empty `base` profile|`pi-with-extension`|
 |`effort`|string|Optional — reasoning-effort level passed to the agent at runtime via the `AGENT_EFFORT` env var (`claude_code` applies it as `--effort`; Pi maps it to `--thinking`; `opencode` currently accepts but ignores it). Also appended to the agent's log filename and recorded in the results (`agent_effort`), so agents sharing a type and model stay distinguishable|`high`|
 |`processing_group`|string|Optional — agents sharing a group run serially, never concurrently. Ungrouped agents and separate groups run in parallel up to `MAX_AGENT_CONCURRENCY`. Use it to pin agents that share a backend such as a single inference server|`bosman-server`|
-|`eval_retries`|int|Optional — number of times to retry a failed eval run. Defaults to `0`. Every retry uses a fresh container and reruns `arrange`, `act`, and `score`, regardless of where or why the previous attempt failed|`1`|
+|`eval_retries`|int|Optional — number of times to retry a failed eval run. Defaults to `0`. Every retry uses a fresh container and reruns `arrange`, `act`, and `score`, regardless of where or why the previous attempt failed. An act phase that fails at its time or memory limit is not retried: it scores `0` (see `ACT_TIMEOUT_SECONDS`)|`1`|
 
 ```json
 "agents": [

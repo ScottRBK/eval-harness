@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     SCORE_TIMEOUT_SECONDS: int = 10 * 60
     CAPTURE_FAILURE_DIAGNOSTICS: bool = False
     AGENT_PID_NAMESPACE_ISOLATION: bool = False
+    CONTAINER_MEMORY_LIMIT: str = "16g"  # RAM cap per container, no swap; "" = no cap
 
 
 settings = Settings()

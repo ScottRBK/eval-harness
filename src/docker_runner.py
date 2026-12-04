@@ -40,6 +40,33 @@ def _agent_isolation_container_options() -> dict[str, list[str]]:
     return {"security_opt": ["seccomp=unconfined"]}
 
 
+def _memory_limit_container_options() -> dict[str, str]:
+    """Cap container RAM so one runaway process cannot exhaust the host.
+
+    The kernel then kills the largest process inside the container only. memswap_limit
+    equal to mem_limit blocks swap; without it Docker allows as much swap again.
+    """
+    if not settings.CONTAINER_MEMORY_LIMIT:
+        return {}
+    limit = settings.CONTAINER_MEMORY_LIMIT
+    return {"mem_limit": limit, "memswap_limit": limit}
+
+
+def _oom_kill_count(container) -> int:
+    """Kernel count of OOM kills in the container's cgroup; 0 if unreadable (not cgroup v2).
+
+    Read from the kernel, not Docker's State.OOMKilled: Docker sets that flag from an async
+    event, so it can still be unset when a killed phase's exit status arrives.
+    """
+    exit_code, output = container.exec_run(["cat", "/sys/fs/cgroup/memory.events"])
+    if exit_code == 0:
+        for line in output.decode(errors="replace").splitlines():
+            key, _, value = line.partition(" ")
+            if key == "oom_kill":
+                return int(value)
+    return 0
+
+
 # Harness-owned agent config, version-controlled. Mounted read-only into the
 # container so runs are reproducible and independent of the host's own config.
 CONFIG_ROOT = Path(__file__).parent / "docker" / "configs"
@@ -402,6 +429,7 @@ class DockerRunner:
                     **_agent_isolation_environment(),
                 },
                 **_agent_isolation_container_options(),
+                **_memory_limit_container_options(),
                 detach=True,
                 name=container_name,
                 labels=labels,
@@ -542,6 +570,7 @@ class DockerRunner:
                 volumes=prov.volumes,
                 environment=environment,
                 **_agent_isolation_container_options(),
+                **_memory_limit_container_options(),
                 detach=True,
                 name=container_name,
                 labels=labels,
@@ -579,6 +608,10 @@ class DockerRunner:
                     "-c",
                     script,
                 ]
+                # Evidence for an act limit: a deadline reached, or a new OOM kill in act. An
+                # OOM kill counts only with the cap on (else it is host memory pressure).
+                phase_start = time.monotonic()
+                oom_kills_before_act = _oom_kill_count(container) if label == "act" else 0
                 exec_id = client.api.exec_create(container.id, cmd)["Id"]
                 self._log.info(f"--- {label} phase ---")
                 self._log.info("container started")
@@ -609,6 +642,29 @@ class DockerRunner:
                     stream._response.close()
 
                 exit_code = client.api.exec_inspect(exec_id)["ExitCode"]
+
+                if label == "act" and exit_code not in (0, None):
+                    limit = None
+                    if (
+                        exit_code in (124, 137)
+                        and time.monotonic() - phase_start >= timeout_seconds
+                    ):
+                        limit = f"time limit ({timeout_seconds}s)"
+                    elif (
+                        settings.CONTAINER_MEMORY_LIMIT
+                        and _oom_kill_count(container) > oom_kills_before_act
+                    ):
+                        limit = "memory cap"
+                    if limit is not None:
+                        # The agent ran out of time or memory: that is its result, not a
+                        # harness fault, so the run scores 0 with no retry (as in E2E-SWE).
+                        self._log.error(f"act hit the {limit} (exit {exit_code}); run scores 0")
+                        total_tokens += _parse_total_tokens(
+                            buffer,
+                            self._log,
+                            self._capability_secrets(),
+                        )
+                        break
 
                 if exit_code in (124, 137):
                     timed_out = True

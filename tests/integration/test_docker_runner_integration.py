@@ -131,6 +131,106 @@ def test_timeout_removes_real_container(
     assert_container_removed("eval_harness_claude_code_integration-timeout")
 
 
+def test_act_timeout_is_the_agents_result_and_scores_zero(
+    monkeypatch,
+    require_docker_image,
+    fake_claude_token,
+    assert_container_removed,
+):
+    # Arrange
+    require_docker_image(IMAGE, BUILD_COMMAND)
+    monkeypatch.setattr("src.docker_runner.settings.ACT_TIMEOUT_SECONDS", 1)
+    runner = _runner("integration-act-timeout")
+
+    # Act
+    result = runner.docker_run(
+        arrange_script="print('arranged')",
+        act_script="import time\nprint('EVAL_TOTAL_TOKENS=37')\ntime.sleep(5)",
+        score_script="print('EVAL_SCORE=1')",
+        image=IMAGE,
+    )
+
+    # Assert
+    assert result.score == 0.0
+    assert result.total_tokens == 37
+    assert_container_removed("eval_harness_claude_code_integration-act-timeout")
+
+
+def test_act_killed_by_memory_cap_is_the_agents_result_and_scores_zero(
+    monkeypatch,
+    require_docker_image,
+    fake_claude_token,
+    assert_container_removed,
+):
+    # Arrange
+    require_docker_image(IMAGE, BUILD_COMMAND)
+    monkeypatch.setattr("src.docker_runner.settings.CONTAINER_MEMORY_LIMIT", "256m")
+    runner = _runner("integration-act-oom")
+
+    # Act
+    result = runner.docker_run(
+        arrange_script="print('arranged')",
+        act_script="hog = bytearray(1 << 30)",
+        score_script="print('EVAL_SCORE=1')",
+        image=IMAGE,
+    )
+
+    # Assert
+    assert result.score == 0.0
+    assert_container_removed("eval_harness_claude_code_integration-act-oom")
+
+
+def test_act_whose_agent_is_oom_killed_is_the_agents_result_and_scores_zero(
+    monkeypatch,
+    require_docker_image,
+    fake_claude_token,
+    assert_container_removed,
+):
+    # Arrange: the act script survives, but the agent it started is OOM-killed, so the
+    # act script fails with an ordinary error (as AgentShell raises AgentExecutionError).
+    require_docker_image(IMAGE, BUILD_COMMAND)
+    monkeypatch.setattr("src.docker_runner.settings.CONTAINER_MEMORY_LIMIT", "256m")
+    runner = _runner("integration-agent-oom")
+    act_script = r"""
+import subprocess, sys
+agent = subprocess.run([sys.executable, "-c", "hog = bytearray(1 << 30)"])
+raise RuntimeError(f"agent exited {agent.returncode}")
+"""
+
+    # Act
+    result = runner.docker_run(
+        arrange_script="print('arranged')",
+        act_script=act_script,
+        score_script="print('EVAL_SCORE=1')",
+        image=IMAGE,
+    )
+
+    # Assert
+    assert result.score == 0.0
+    assert_container_removed("eval_harness_claude_code_integration-agent-oom")
+
+
+def test_act_killed_early_without_oom_is_a_harness_failure(
+    require_docker_image,
+    fake_claude_token,
+    assert_container_removed,
+):
+    # Arrange: a kill from outside (not the time limit, not the memory cap) is not the
+    # agent's result, so the run must fail and be retried.
+    require_docker_image(IMAGE, BUILD_COMMAND)
+    runner = _runner("integration-act-killed")
+
+    # Act / Assert
+    with pytest.raises(TimeoutError, match="act"):
+        runner.docker_run(
+            arrange_script="print('arranged')",
+            act_script="import os, signal\nos.kill(os.getpid(), signal.SIGKILL)",
+            score_script="print('EVAL_SCORE=1')",
+            image=IMAGE,
+        )
+    assert_container_removed("eval_harness_claude_code_integration-act-killed")
+
+
 def test_successful_attempt_leaves_no_diagnostics(
     tmp_path,
     monkeypatch,

@@ -51,6 +51,8 @@ def make_fake_client(phases):
     client.api.exec_create.return_value = {"Id": "exec-id"}
     client.api.exec_start.side_effect = streams
     client.api.exec_inspect.side_effect = [{"ExitCode": code} for _, code in phases]
+    # The container cgroup's OOM-kill counter (cgroup v2 memory.events), read with exec_run.
+    container.exec_run.return_value = (0, b"oom 0\noom_kill 0\n")
 
     client._streams = streams
     client._container = container

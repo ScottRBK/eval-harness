@@ -3,6 +3,8 @@
 import docker
 import pytest
 
+from src.docker_runner import _memory_limit_container_options
+
 pytestmark = pytest.mark.integration
 
 
@@ -121,3 +123,30 @@ def test_rust_image_can_compile_and_run_a_tiny_crate(
             container.remove()
         except docker.errors.NotFound:
             pass
+
+
+def test_memory_limit_kills_runaway_process_but_keeps_container(
+    require_docker_image, docker_client, monkeypatch
+):
+    # Arrange - the harness options, scaled down to 256 MiB.
+    require_docker_image(BASE_IMAGE, BASE_BUILD_COMMAND)
+    monkeypatch.setattr("src.docker_runner.settings.CONTAINER_MEMORY_LIMIT", "256m")
+    container = docker_client.containers.run(
+        image=BASE_IMAGE,
+        command=["sleep", "infinity"],
+        network_mode="none",
+        detach=True,
+        **_memory_limit_container_options(),
+    )
+    try:
+        # Act - allocate 1 GiB, four times the cap.
+        exit_code, _ = container.exec_run(["python", "-c", "b = bytearray(1 << 30)"])
+        swap = container.exec_run(["cat", "/sys/fs/cgroup/memory.swap.max"]).output
+        container.reload()
+
+        # Assert
+        assert exit_code == 137
+        assert container.status == "running"
+        assert swap.strip() == b"0"
+    finally:
+        container.remove(force=True)
