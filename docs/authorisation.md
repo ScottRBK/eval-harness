@@ -49,6 +49,11 @@ Set `EVAL_HARNESS_GITHUB_TOKEN` in `.env` to a token that can read the target re
 PAT with **Contents: Read**, or a classic PAT with the `repo` scope). When set, the harness injects
 it into every container as `GH_TOKEN`; when unset, nothing is injected and public-repo evals keep
 cloning anonymously (this is **fail-open**, unlike agent creds which fail fast).
+`EVAL_HARNESS_AZURE_DEVOPS_PAT` works the same way and is injected as `ADO_PAT`.
+
+The agent under test can also read these variables. An eval that must not get them sets
+`inject_repo_tokens = False` on its class; the harness then injects neither token into that eval's
+container. You do not need to blank the settings for that run.
 
 `GH_TOKEN` alone authenticates any `gh` command. For a plain `git clone` to use it, the eval's
 `arrange()` runs `gh auth setup-git` first (guarded on `GH_TOKEN` being present), which registers

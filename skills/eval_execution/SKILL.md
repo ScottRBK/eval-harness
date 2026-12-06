@@ -22,7 +22,9 @@ follow the [eval interpretation skill](../eval_interpretation/SKILL.md).
    Dockerfile or agent-shell changes; a stale base is a common cause of zero-token results.
 3. Credentials exist for **every** `agent_type` in the evaluation file - see the
    [authorisation guide](../../docs/authorisation.md). Evals that clone private repos also need
-   the harness-level `GITHUB_TOKEN`.
+   the harness-level `GITHUB_TOKEN`. For evals that set `inject_repo_tokens = False`, the harness
+   does not pass its configured `GH_TOKEN` or `ADO_PAT`, so you do not need to blank those
+   settings to run them.
 4. If broad agent process commands have previously terminated AgentShell, consider
    `EVAL_HARNESS_AGENT_PID_NAMESPACE_ISOLATION=true`. It needs no eval changes, but disables
    Docker's default seccomp filter for health-check and evaluation containers. See the

@@ -19,8 +19,8 @@ prefixed with `EVAL_HARNESS_`
 |`CURSOR_AUTH_TOKEN`|string|Cursor OAuth access token (from `cursor-agent login`), passed as `CURSOR_AUTH_TOKEN`. Either this or `CURSOR_API_KEY` is enough||
 |`GROK_CREDENTIALS_LOC`|string|Path to Grok's `auth.json`; a throwaway copy is mounted into the container|`~/.grok/auth.json`|
 |`COPILOT_GITHUB_TOKEN`|string|GitHub token for the Copilot CLI agent, passed to the container as an environment variable. See [authorisation](authorisation.md) for the required permissions||
-|`GITHUB_TOKEN`|string|Harness-level GitHub token for cloning private repos inside the container. Injected as `GH_TOKEN`; unset means public-repo clones only. See [authorisation](authorisation.md#private-repositories-harness-level-github-token)||
-|`AZURE_DEVOPS_PAT`|string|Harness-level Azure DevOps PAT for cloning private Azure DevOps repos inside the container. Injected as `ADO_PAT`; unset means clones rely on existing container git credentials||
+|`GITHUB_TOKEN`|string|Harness-level GitHub token for cloning private repos inside the container. Injected as `GH_TOKEN`; unset means public-repo clones only. An eval opts out with `inject_repo_tokens = False`. See [authorisation](authorisation.md#private-repositories-harness-level-github-token)||
+|`AZURE_DEVOPS_PAT`|string|Harness-level Azure DevOps PAT for cloning private Azure DevOps repos inside the container. Injected as `ADO_PAT`; unset means clones rely on existing container git credentials. An eval opts out with `inject_repo_tokens = False`||
 |`OUTPUT_DIR`|string|Parent directory for run output; each run creates a `<timestamp>_<session_id>` subfolder here|`output`|
 |`RESULTS_FILENAME`|string|Name of the JSON results file written inside each run's folder|`results.json`|
 |`CSV_RESULTS_FILENAME`|string|Name of the CSV results file written inside each run's folder|`results.csv`|

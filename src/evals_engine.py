@@ -1002,6 +1002,7 @@ def run_agent(
                 eval_mod = _load_eval_class(eval_exec.eval.eval_dir)
 
                 image = image_resolver.resolve(eval_exec.eval.eval_dir, eval_mod, log)
+                inject_repo_tokens = getattr(eval_mod, "inject_repo_tokens", True)
 
                 # Small reminder - we split per phase as to ensure we do not get a leak of
                 # certain embedded values in to the container, for example answers used in the
@@ -1091,6 +1092,7 @@ def run_agent(
                             act_script=act_script,
                             score_script=score_script,
                             image=image,
+                            inject_repo_tokens=inject_repo_tokens,
                         )
                         break
                     except Exception as error:

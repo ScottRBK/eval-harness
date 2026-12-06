@@ -2,6 +2,7 @@
 
 import json
 from queue import Queue
+from string import Template
 from uuid import uuid4
 
 import docker
@@ -77,6 +78,30 @@ RUN printf 'fixture image\\n' > /fixture-image-marker
 COPY visible.txt /fixture-visible.txt
 USER node
 """
+
+FAKE_REPO_ENV = {"GH_TOKEN": "fake-gh-token", "ADO_PAT": "fake-ado-pat"}
+
+# score() scores 1.0 only when the repo token env vars match EXPECTED_REPO_ENV exactly: an absent
+# key must be absent (not blank) and a present key must hold the configured value. A mismatch
+# fails the score phase, so the run cannot pass on the 0.0 that a missing score line gives.
+REPO_TOKENS_EVAL_SOURCE = Template(r"""
+class RepoTokensEval:
+    image = "eval-harness:latest"
+    $flag_line
+    score_embedded_values = {"EXPECTED_REPO_ENV": $expected_repo_env}
+
+    async def arrange(self):
+        pass
+
+    async def act(self):
+        pass
+
+    async def score(self):
+        import os
+        seen = {name: os.environ[name] for name in ("GH_TOKEN", "ADO_PAT") if name in os.environ}
+        assert seen == EXPECTED_REPO_ENV, f"repo token env seen: {seen}"
+        print("EVAL_SCORE=1.0")
+""")
 
 
 def test_run_agent_extracts_eval_methods_and_runs_them_in_real_container(
@@ -309,3 +334,71 @@ def test_run_agent_builds_and_uses_eval_fixture_dockerfile(
             )
         except docker.errors.ImageNotFound:
             pass
+
+
+@pytest.mark.parametrize(
+    ("flag_line", "expected_repo_env"),
+    [
+        pytest.param("inject_repo_tokens = False", {}, id="eval-opts-out"),
+        pytest.param("# inject_repo_tokens not declared", FAKE_REPO_ENV, id="default-injects"),
+    ],
+)
+def test_eval_controls_whether_repo_tokens_reach_its_container(
+    flag_line,
+    expected_repo_env,
+    tmp_path,
+    monkeypatch,
+    require_docker_image,
+    fake_claude_token,
+    assert_container_removed,
+):
+    # Arrange — both repo tokens are configured. An eval can opt out of them; an eval
+    # that says nothing still gets them, so existing private-repo evals keep working.
+    require_docker_image(IMAGE, BUILD_COMMAND)
+    eval_dir = tmp_path / "repo_tokens_eval"
+    eval_dir.mkdir()
+    (eval_dir / "eval.py").write_text(
+        REPO_TOKENS_EVAL_SOURCE.substitute(
+            flag_line=flag_line, expected_repo_env=repr(expected_repo_env)
+        )
+    )
+    monkeypatch.setattr("src.evals_engine.settings.EVALS_DIRS", str(tmp_path))
+    monkeypatch.setattr("src.docker_runner.settings.GITHUB_TOKEN", FAKE_REPO_ENV["GH_TOKEN"])
+    monkeypatch.setattr("src.docker_runner.settings.AZURE_DEVOPS_PAT", FAKE_REPO_ENV["ADO_PAT"])
+    monkeypatch.setattr(
+        "src.evals_engine.DockerRunner.health_check",
+        lambda self, image: HealthCheckResult(healthy=True),
+    )
+
+    agent_config = AgentConfig(
+        agent_type=AgentType.CLAUDE_CODE,
+        agent_model="repo-tokens-integration",
+    )
+    eval_config = Eval(
+        number=1,
+        eval_dir="repo_tokens_eval",
+        description="Repo token injection integration eval",
+        run_count=1,
+        tags=[],
+    )
+    eval_execution = EvalExecution(
+        id=uuid4(),
+        eval=eval_config,
+        agent_config=agent_config,
+    )
+    agent_execution = AgentEvalExecution(
+        agent_config=agent_config,
+        total_score=0,
+        total_tokens=0,
+        total_time_taken_seconds=0,
+        evals_executions=[eval_execution],
+        status=AgentEvalStatus.PENDING,
+    )
+
+    # Act
+    run_agent(agent_execution, Queue())
+
+    # Assert
+    assert agent_execution.status == AgentEvalStatus.COMPLETED
+    assert eval_execution.score == pytest.approx(1.0)
+    assert_container_removed("eval_harness_claude_code_repo-tokens-integration")

@@ -34,6 +34,12 @@ def _agent_isolation_environment() -> dict[str, str]:
     return {_AGENT_SHELL_ISOLATION_ENV: _PID_NAMESPACE_ISOLATION}
 
 
+def _repo_token_environment() -> dict[str, str]:
+    """Harness-level repo tokens that are configured; blank tokens are never injected."""
+    tokens = {"GH_TOKEN": settings.GITHUB_TOKEN, "ADO_PAT": settings.AZURE_DEVOPS_PAT}
+    return {name: value for name, value in tokens.items() if value}
+
+
 def _agent_isolation_container_options() -> dict[str, list[str]]:
     if not settings.AGENT_PID_NAMESPACE_ISOLATION:
         return {}
@@ -521,6 +527,7 @@ class DockerRunner:
         act_script: str,
         score_script: str,
         image: str,
+        inject_repo_tokens: bool = True,
     ) -> DockerRunResult:
 
         client = None
@@ -556,8 +563,7 @@ class DockerRunner:
                 "AGENT_MODEL": self._agent_model,
                 "AGENT_EFFORT": self._agent_effort or "",
                 "CAPABILITY_SETUP_TIMEOUT_SECONDS": str(settings.CAPABILITY_SETUP_TIMEOUT_SECONDS),
-                **({"GH_TOKEN": settings.GITHUB_TOKEN} if settings.GITHUB_TOKEN else {}),
-                **({"ADO_PAT": settings.AZURE_DEVOPS_PAT} if settings.AZURE_DEVOPS_PAT else {}),
+                **(_repo_token_environment() if inject_repo_tokens else {}),
                 **prov.environment,
                 **_agent_isolation_environment(),
             }

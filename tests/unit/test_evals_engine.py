@@ -156,7 +156,9 @@ def fake_runner(monkeypatch):
                     raise recorder.health_result
                 return recorder.health_result
 
-            def _docker_run(arrange_script, act_script, score_script, image):
+            def _docker_run(
+                arrange_script, act_script, score_script, image, inject_repo_tokens=True
+            ):
                 recorder.calls.append(
                     SimpleNamespace(
                         arrange=arrange_script,

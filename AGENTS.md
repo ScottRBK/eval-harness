@@ -35,7 +35,9 @@ eval wins, so user roots can shadow the bundled examples.
 `src/docker_runner.py:DockerRunner` handles container lifecycle and per-agent credential mounting.
 An eval may select a prebuilt `image` or declare a relative `dockerfile`; fixture Dockerfiles are
 built once per session with their parent directory as the complete build context. Keep hidden eval
-artifacts outside that directory. New agents are added by implementing `_setup_<agent>`, returning
+artifacts outside that directory. Configured repo tokens (`GH_TOKEN`, `ADO_PAT`) go into every eval
+container unless the eval sets `inject_repo_tokens = False`; health-check containers never get
+them. New agents are added by implementing `_setup_<agent>`, returning
 an `AgentProvisioning` with either `environment` vars or staged `volumes`, and adding a case to
 `_provision_agent`.
 

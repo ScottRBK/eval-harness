@@ -18,6 +18,8 @@ Important considerations for each evaluation file:
 - Any import statements must be lazy loaded inside the methods themselves
 - An eval may declare either `image` for a prebuilt image or `dockerfile` for a Dockerfile path
   relative to the eval directory. If neither is declared, the harness uses its base image.
+- An eval may set `inject_repo_tokens = False` so that the configured repo tokens (`GH_TOKEN`,
+  `ADO_PAT`) are not passed into its container. The default is `True`.
 - each stage can have key/value pairs passed to it using:
     - arrange_embedded_values, act_embedded_values, score_embedded_values
 

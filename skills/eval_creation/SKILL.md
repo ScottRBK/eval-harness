@@ -61,6 +61,9 @@ Pi profiles may install pinned packages; supported non-Pi adapters may register 
 1. An eval may declare either `image` for a manually managed prebuilt image or `dockerfile` for a
 Dockerfile path relative to its eval directory. The Dockerfile's parent is the complete build
 context; keep hidden tests, answers and oracles outside it. Do not declare both attributes.
+1. When `EVAL_HARNESS_GITHUB_TOKEN` or `EVAL_HARNESS_AZURE_DEVOPS_PAT` is configured, every eval
+container gets `GH_TOKEN` / `ADO_PAT`, and the agent can read them. If the eval must not get them,
+set `inject_repo_tokens = False` on the eval class. The default is `True`.
 
 ## Generating the evaluation
 1. Check whether the environment variable `EVAL_HARNESS_EVALS_DIRS` is set (if not, use the
